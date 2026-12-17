@@ -107,6 +107,8 @@ def package(d, camera=None):
         trace = next(v for v in traces if v['method'] == name)
         audit = next(v for v in scores if v['method'] == name)
         methods[name] = check_choice(trace, audit, val)
+        if d.name.startswith('domainnet_') and name in ('batch25', 'init_mmd25', 'sequential25', 'full455'):
+            methods[name]['nll'] = float(audit['nll'])
     if camera:
         out.update(dataset='iWildCam', target=camera['camera'], split='camera')
         for name, expected in camera['hashes'].items():

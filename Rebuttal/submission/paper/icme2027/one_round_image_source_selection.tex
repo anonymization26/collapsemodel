@@ -1,0 +1,335 @@
+% ICME regular paper, double-anonymous manuscript. IEEE SPS template (10 pt).
+% Only the placeholder text is changed to match the requested ICME wording.
+\documentclass[10pt,doubleanonymous]{ieeeconf}
+\usepackage{booktabs}
+\makeatletter
+\patchcmd{\ieeeconf@printanonymousauthors}{Anonymous submission}{Anonymous ICME Submission}{}%
+  {\PackageError{paper}{Unexpected anonymous author block}{Check the SPS template version.}}
+\let\tableinput\@@input
+\makeatother
+\newcommand{\disclosure}{OpenAI Codex assisted with drafting and editing all sections and with writing the scripts for the numerical analysis, figures and tables.}
+
+\title{How Many Rounds of Validation Feedback\texorpdfstring{\\}{ }Does Training Data Selection Need?}
+
+\begin{document}
+\bstctlcite{bibstyle}
+\maketitle
+
+\begin{abstract}
+When training sets share sources, even a discarded model can guide the next training run. How often is another validation score worth waiting for? We fit 15 classifiers on frozen features from overlapping triples of image sources. Regressing validation loss on source membership lets us rank the remaining triples and choose ten more. On DomainNet, one, two, five and ten updates recovered the validation winner among 455 triples in 37, 40, 38 and 39 of 48 configurations. Distribution matching recovered 15. One and ten updates tried different sets in 43 cases yet kept the same classifier in 41. With four workers and cached features, one update cut mean search time from 1.958 to 1.153 seconds. At three iWildCam sites it reduced mean held-out Brier loss from 0.6425 to 0.6311 relative to distribution matching. On regrouped handwritten digits, even sequential updates missed all four winners.
+\end{abstract}
+
+\section{Introduction}
+
+When several image collections are available for a new visual domain, which ones should we train on together? A collection that supplies missing classes in one training set may duplicate what another already covers. Trying every combination quickly becomes expensive. Choosing just three of fifteen collections gives 455 possible training sets, each requiring a separate model fit.
+
+Every training run produces a candidate model and evidence about its training data. Suppose we train two classifiers, one on sources $A,B,C$ and the other on $A,B,D$. The difference in their target validation losses tells us what happened when we exchanged $C$ for $D$. If that difference persists across other pairings, even a model we discard can help us choose what to train on next.
+
+This observation creates a scheduling problem. Suppose ten training runs remain and we have the resources to start them together. Waiting for the first result lets us revise the next choice. Waiting after every fit lets us revise all nine. \emph{How often would these revisions change the model we eventually keep?}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/feedback_rounds}
+  \caption{Two ways to use validation feedback on DomainNet. Every search fits the same 15 initial classifiers and ten more. Left, one ranking supplies $k$ of the ten choices and distribution matching fills the rest. Right, all ten use feedback, with one to ten ranking updates. Both panels count matches to exhaustive validation.}
+  \label{fig:rounds}
+\end{figure}
+
+We vary two aspects of the search independently. \emph{How many trials should a ranking guide?} A prediction can miss the best combination by several positions and still put it on a useful shortlist. \emph{How often should we revise that ranking?} Revisions can change several proposals while preserving the best one.
+
+Figure~\ref{fig:rounds} shows the distinction on DomainNet~\cite{peng2019}. With 25 fits, a fixed distribution ranking after the initial batch recovered the exhaustive validation choice in 15 of 48 configurations. Using the first feedback ranking for one choice raised this to 25. Using it for all ten raised it to 37. Updating before each of the ten choices yielded 39. The first ranking was useful well beyond its top choice.
+
+We trace how a single unexpected validation score moves candidates up and down the ranking of a linear model. We derive a condition under which the best combination survives ranking errors, then measure how often revisions affect the final choice. Natural camera sites in iWildCam~\cite{beery2018,wilds,iwildcam} show why even the last proposal can matter. A controlled change to the composition of handwritten digit collections shows when the same reasoning breaks down.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/camera_selection}
+  \caption{From validation losses to a shortlist at iWildCam site 171. Each row on the left records the loss of a classifier trained on the three marked sources. Solving the 15 equations gives the middle column. The coefficients of $G,J,N$ sum to the lowest prediction. The table shows the ten proposals in selection order, their measured losses and their ranks among all 455 fits. The last proposal, $DIJ$, wins.}
+  \label{fig:decision}
+\end{figure*}
+
+\section{Related work}
+
+\textbf{What to select.}
+Visual transfer methods rank source model ensembles~\cite{agostinelli2022} or match examples to a target distribution~\cite{tarot}. DaSH~\cite{dash} selects whole datasets, using a hierarchy to share information within groups. We observe a single loss for a union of three sources. The same source appears in different unions, giving us a way to compare its performance across partners.
+
+\textbf{What to predict.}
+Datamodels~\cite{datamodels} use training membership to predict model outputs. DsDm~\cite{dsdm} applies this idea to data selection. RegMix~\cite{regmix} uses small training runs to predict the performance of data mixtures at larger scale. Here each run trains a classifier eligible for final selection. We can afford to test several recommendations and ask how far down the predicted order we need to go.
+
+\textbf{When to update.}
+An aggregate response to a selected subset also arises in combinatorial bandits with full-bandit feedback~\cite{rejwan}. Linear experimental design and best-arm identification allocate observations across candidates with known features~\cite{fiez,xu2018}. Batch complexity measures how often a policy needs to adapt~\cite{batchcost}. Our observations are fixed losses on a reused validation sample. We study the empirical cost of delaying an update when a linear model only approximates those losses.
+
+\section{From validation losses to a shortlist}
+\label{sec:method}
+
+\subsection{What does a training run tell us?}
+
+Let $x_i\in\{0,1\}^{15}$ indicate the three sources in training set $i$. On each triple we fit a classifier and measure its multiclass Brier loss~\cite{brier} on the same labeled target validation set $V$,
+\begin{equation}
+ L_i=|V|^{-1}\sum_{(z,y)\in V}\|p_i(z)-e_y\|_2^2 .
+ \label{eq:loss}
+\end{equation}
+Here $p_i(z)$ gives class probabilities and $e_y$ is the one-hot label. A second model, a linear regression, uses $x_i$ as its input and $L_i$ as its response. Its prediction for $ABC$ is the sum of three fitted coefficients. Under exact additivity each source contributes the same amount across partners. In practice the estimates depend on the observed pairings.
+
+\textbf{Designing the first batch.}
+If two sources always appear together, their separate effects cannot be identified. We choose 15 triples in advance to separate all 15 sources. Write $X$ for the matrix of row vectors $x_i^\top$. Starting with $Q$ empty, we add the row with the largest squared residual after projecting it onto the span of the selected rows. The first five triples are disjoint. The next ten mix their members (Fig.~\ref{fig:decision}). The resulting $Z=X_Q$ has rank 15. This is the minimum number of observations for identifying all coefficients without a prior. A constant offset can be absorbed into the coefficients since each row sums to three.
+
+\textbf{Using the losses.}
+With all 15 results in hand, we solve $Z\widehat\beta=L_Q$. For each untried triple,
+\begin{align}
+ \widehat L_i &= x_i^\top\widehat\beta=a_i^\top L_Q,
+ &a_i&=Z^{-\top}x_i ,\label{eq:weight}\\
+ s_i &= \widehat L_i-\lambda h_i,
+ &h_i&=\|a_i\|_2 .\label{eq:score}
+\end{align}
+Thus every prediction is a weighted sum of the observed losses. A small bonus ($\lambda=0.001$) favors candidates more sensitive to those observations when predictions are close. We fit the ten untried triples with smallest $s_i$ in parallel. We round pivot and selection scores to twelve decimals and break ties by lexicographic source order.
+
+\textbf{Selecting the classifier.}
+Among the 25 fitted triples $S$, we keep $\widehat i=\arg\min_{i\in S} L_i$ using unrounded observations. The predictions serve only to allocate trials. A \emph{hit} means that $\widehat i$ equals the validation winner $i^\star$ across all 455 triples. We evaluate the chosen classifier on separate held-out images.
+
+\subsection{What would change if we waited?}
+
+Consider site 171 in Fig.~\ref{fig:decision}. The coefficients for $G,J,N$ sum to 0.862. The measured loss is 1.062. How does the error change the next choice? Let $j$ index the first proposal. Adding its observation to least squares changes the predicted loss for triple $i$ by
+\begin{equation}
+ \widehat L_i^{(16)}-\widehat L_i^{(15)}
+ =\frac{a_i^\top a_j}{1+\|a_j\|_2^2}
+    (L_j-\widehat L_j^{(15)}) .
+ \label{eq:update}
+\end{equation}
+Indeed, setting $u=Z(\beta-\widehat\beta)$ turns the new objective into $\|u\|_2^2+(L_j-\widehat L_j^{(15)}-a_j^\top u)^2$. Solving for $u$ gives~\eqref{eq:update}. The same prediction error can therefore move different triples in opposite directions.
+
+After observing $GJN$, the predicted loss for $DGJ$ rose from 0.875 to 0.958. For $DIK$ it fell from 0.976 to 0.929, moving $DIK$ from 29th to first among the remaining choices. Sequential search tried it next. The original list never included it. Yet both schedules selected $DIJ$, the sixth sequential proposal and the tenth on the initial list.
+
+\subsection{When does an imperfect ranking suffice?}
+
+If $i^\star\in Q$, it survives every update. Otherwise denote its index by $*$. A list of size $k$ succeeds exactly when fewer than $k$ competitors precede $*$. Write $L_i=x_i^\top\theta+r_i$, allowing interactions in $r_i$. The first batch interpolates its 15 observations, so its error elsewhere is $\widehat L_i-L_i=a_i^\top r_Q-r_i$. If $\|r_Q\|_2\leq\rho$ and $|r_i|\leq\eta$ outside $Q$, an untried triple $i$ can outrank $*$ only if
+\begin{equation}
+ L_i-L_* \leq \rho\|a_i-a_*\|_2+2\eta
+               +\lambda(h_i-h_*)+\epsilon .
+ \label{eq:bound}
+\end{equation}
+Substitute the errors into $s_i-s_*\leq\epsilon$ and apply Cauchy--Schwarz, allowing $\epsilon=10^{-12}$ for rounding. If fewer than $k$ competitors satisfy~\eqref{eq:bound}, the winner is retained. A common prediction error cancels. Errors that change the relative order of close competitors matter most. The residual bounds are unknown at selection time, so the condition cannot certify the required list size in advance.
+
+\section{Comparing search decisions}
+\label{sec:experiments}
+
+\subsection{Two questions at the same cost}
+
+Our main budget is 25 distinct classifier fits, 5.5\% of the 455 candidates. The central comparisons share $Q$, the target examples and the rule for keeping a fitted classifier. We vary how the remaining ten trials are allocated.
+
+\textbf{How many choices should feedback guide?}
+We take the first $k$ proposals from~\eqref{eq:score} and fill the remaining $10-k$ slots in order of increasing distribution mismatch, skipping duplicates. For triple and unlabeled target feature matrices $F_i,T$ with $n,m$ rows, we use squared empirical maximum mean discrepancy (MMD) with kernel $(u^\top v)^2$~\cite{gretton},
+\begin{equation}
+ d_i=\|F_i^\top F_i/n-T^\top T/m\|_F^2.
+ \label{eq:mmd}
+\end{equation}
+We call $k=0$ \emph{matched MMD} and $k=10$ \emph{one update}. Both use the same target labels to select a model. Only the latter uses validation losses to allocate fits.
+
+\textbf{How often should the ranking change?}
+With $k=10$, we split the ten choices into $R\in\{1,2,5,10\}$ equal batches. Before each batch, we refit least squares on all observed rows $X_S$ and update $h_i^2=x_i^\top(X_S^\top X_S)^{-1}x_i$. At $R=10$ we choose one triple at a time. At $R=1$ we choose all ten together. We vary one factor at a time. Intermediate values of $k$ and $R$ in Fig.~\ref{fig:rounds} and budget sweeps in Table~\ref{tab:budget} are retrospective comparisons on archived validation losses.
+
+\textbf{Other uses of the budget.}
+Direct MMD chooses all 25 by $d_i$. A greedy D-optimal design extends $Q$ to 24 fits by maximizing $h_i$. On DomainNet we also use a fixed-budget adaptation of LinGapE~\cite{xu2018}. It selects a challenger to the predicted best with a directional uncertainty bonus of weight 0.001, then queries the triple that most reduces variance along the difference. Both designs marked $+1$ spend fit 25 on the best predicted untried triple. On DomainNet we also add ten random triples to $Q$ and average over 20 orders.
+
+\subsection{Constructed pools and natural sources}
+
+\textbf{DomainNet.}
+Each of six visual domains serves in turn as the target. We select 100 of 345 classes by hashing class IDs with seed 20261117. Each other domain supplies 1,536 training images, split into three pools of 512 either by hashing image identifiers or by sorting on the first principal component (PC1) of centered source features before projection. A triple contains 1,536 images. We take 512 unlabeled screening images and 1,024 labeled validation images from the target training split, plus 2,048 held-out images from its test split. Four seeds (20261117--20261120) control projections and hash partitions. The 48 configurations share images across seeds and partitions. We treat them as repeated measurements on six domains.
+
+\textbf{iWildCam.}
+Fifteen WILDS training sites each supply 96 images. A triple combines 288 images for a 182-class task. Four target sites come from the official out-of-distribution validation split. Each contributes 16 unlabeled screening, 32 validation and 48 held-out frames. We take one frame per burst, fixing eligible sites, sequences and frames by metadata and seed 20261201 before evaluation. The official test split remains unused. Site 66 is a pilot, separate from the three prespecified sites 143, 171 and 320.
+
+\textbf{Shared protocol.}
+We freeze ResNet-50~\cite{he2016} with torchvision ImageNet-1K V2 weights, normalize its 2,048 features, project to 128 dimensions with a shared random sign matrix and normalize again. We fit logistic regression without intercept using L-BFGS ($C=1$, tolerance $10^{-6}$, at most 1,000 iterations). Missing training classes receive zero probability.
+
+We fit all 455 classifiers offline so that each policy can query the same outcomes. A policy observes only its requested validation losses. We lock its choices before evaluating the selected model on held-out images. Held-out Brier loss is our primary measure of predictive quality. We also examine accuracy, exact hits and the validation gap $L_{\widehat i}-L_*$. Separate timing runs execute only the requested fits.
+
+\section{How useful is the first ranking?}
+\label{sec:results}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/shortlist}
+  \caption{Where the search finds the winner. (a) Each entry is a proposal's measured validation rank among all 455 triples. The first suggestion at site 171 ranks 114th. The tenth ranks first. (b) Cumulative hits on DomainNet as we inspect successive prefixes of the recorded trials. Here the number of fits grows along the horizontal axis. Figure~\ref{fig:rounds} holds it fixed.}
+  \label{fig:shortlist}
+\end{figure*}
+
+\subsection{The value of looking past the first choice}
+
+\begin{table}[t]
+  \centering
+  \caption{DomainNet. The first three counts are hits in 24 hash, 24 PC1 and all 48 configurations. Gap is the mean validation gap times $10^3$. Brier and accuracy (\%) use held-out images. The middle block uses 25 fits.}
+  \label{tab:domains}
+  \footnotesize
+  \setlength{\tabcolsep}{1.5pt}
+  \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+    \toprule
+    Policy & Hash & PC1 & All & Gap & Brier & Acc.\\
+    \midrule
+    \tableinput tables/domains.tex
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+There are two ways to explain why testing ten proposals beats testing one. The ranking may contain useful information beyond its first entry, or the extra nine chances alone may suffice. We first count hits as the list grows, then keep the number of chances fixed.
+
+The first 15 fits already contained the exhaustive winner in eight configurations. The first proposal recovered 13 more. Another 16 winners appeared in positions two through ten, bringing the total to 37 (Fig.~\ref{fig:shortlist}b). Among the 40 initial misses, matched MMD recovered seven winners, all of which the feedback list also recovered.
+
+Keeping the first recommendation and filling nine slots by MMD gave 25 hits. Using the next nine recommendations instead gave 37 at the same cost (Fig.~\ref{fig:rounds}). Even the first three proposals with seven MMD additions produced 34 hits.
+
+\textbf{Does this improve held-out predictions?}
+Table~\ref{tab:domains} shows that one update reduced mean held-out Brier from 0.919671 with matched MMD to 0.916088. Random completion averaged 0.922322. Feedback had lower loss in 25 configurations, tied in 16 and had higher loss in seven. The median paired reduction was 0.00010, well below the mean of 0.00358. Leaving out any one target domain gave mean reductions from 0.00285 to 0.00430.
+
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/domain_effects}
+  \caption{Who benefits from feedback? Points show mean held-out Brier reductions against matched MMD. Lines span four seeds. Positive values favor one update. Hits combine both source partitions.}
+  \label{fig:domains}
+\end{figure}
+
+The gains varied by domain (Fig.~\ref{fig:domains}). On Clipart, feedback increased mean loss by 0.00107 with hash pools and reduced it by 0.01312 with PC1 pools. The policies tied on Real. On Quickdraw just two of eight searches hit, yet the mean gain was 0.00003. The D-design and LinGapE variants came within 0.001 of our mean Brier despite larger differences in hits.
+
+The metric matters too. Accuracy rose from 23.72\% to 24.87\% relative to matched MMD. Mean held-out negative log likelihood, with true-class probabilities floored at $10^{-15}$, worsened from 3.922 to 3.948. All searches selected for validation Brier.
+
+\subsection{Different trials, often the same classifier}
+
+\begin{table}[t]
+  \centering
+  \caption{One update versus sequential search on DomainNet (48 configurations). Both start with 15 fits. \emph{New} counts agreements on later trials. Hits require the exhaustive validation choice.}
+  \label{tab:budget}
+  \footnotesize
+  \setlength{\tabcolsep}{2pt}
+  \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+    \toprule
+    & Different & \multicolumn{2}{c}{Same choice} & \multicolumn{2}{c}{Hits} \\
+    \cmidrule(lr){3-4}\cmidrule(l){5-6}
+    Fits & trial sets & All & New & One update & Sequential\\
+    \midrule
+    \tableinput tables/budgets.tex
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+Reranking changed the set of ten proposals in 43 configurations. The two lists shared 7.67 of ten triples on average. A proposal unique to one list can change the decision only if it beats every shared trial. In the seven cases where the choice changed, sequential search had lower validation loss five times and lower held-out loss four times.
+
+The common first batch explains only part of the agreement. Of the 41 identical choices, 32 came from the new proposals (Table~\ref{tab:budget}). When we replayed both policies with 100 fits, every pair of trial sets differed, yet all 48 final choices agreed. Two of these common choices still missed the exhaustive winner.
+
+At 25 fits, both schedules recovered the exhaustive winner in 36 cases. Only sequential search succeeded in three others, and only one update succeeded in one. All eleven misses with one update ranked in the best fourteen, with a maximum validation gap of 0.00082. Three had lower held-out loss than the exhaustive choice. Small mean differences do not establish equivalence.
+
+\textbf{Does each update help?} With one, two, five and ten updates we counted 37, 40, 38 and 39 hits (Fig.~\ref{fig:rounds}). Two updates found three winners missed by one update and lost none of its hits. Further revisions could displace a good proposal. These counts describe the observed grids and do not identify an optimal schedule for a new domain.
+
+\textbf{When is waiting expensive?}
+On cached DomainNet features, one update and sequential updates took 1.153 and 1.958\,s with four CPU workers. Exhaustive selection took 19.310\,s. We average the median of three runs per target on the first hash seed (Xeon Gold 6133, one BLAS thread per worker). With one worker the first two times were 3.306 and 3.332\,s. Most of the saving came from parallel fits. On Clipart, including V100 feature extraction for 8,704 images, one update took 19.65\,s, sequential search 19.60\,s and exhaustive search 76.48\,s (one fitting worker, one run each).
+
+\textbf{Could the first batch explain the result?}
+The original source identifiers group pools by domain. Each of the first five triples thus uses a single domain. We replayed 512 random source renumberings (seed 20261213), each shared by all 48 configurations. Median initial hits fell from eight to one. The middle half of final counts spanned 37--40 for one update and 12--14 for matched MMD. We kept the original order. Removing the bonus in~\eqref{eq:score} preserved 37 hits, 47 of 48 DomainNet choices and all four camera choices.
+
+\subsection{What happens with natural image sources?}
+
+\begin{table}[t]
+  \centering
+  \caption{Held-out Brier by camera. Matched MMD and one update share 15 fits. The last two columns count correct predictions and examples from missing training classes for one update.}
+  \label{tab:sites}
+  \footnotesize
+  \setlength{\tabcolsep}{2pt}
+  \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+    \toprule
+    Site & Matched & One update & Full & Correct & Unseen \\
+    \midrule
+    \tableinput tables/sites.tex
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+
+\begin{table}[t]
+  \centering
+  \caption{Three prespecified sites, weighted equally. Hits count validation winners. Accuracy is in percent. Time averages per-site medians of three runs on cached features with two CPU workers.}
+  \label{tab:cameras}
+  \footnotesize
+  \setlength{\tabcolsep}{2pt}
+  \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+    \toprule
+    Policy & Fits & Hits & Brier & Acc. & Seconds \\
+    \midrule
+    \tableinput tables/camera_means.tex
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+We now replace artificial partitions with entire camera sites. On all three evaluation sites the initial batch missed the winner. The first proposal sufficed at site 320. Site 143 needed the fifth. At site 171 the best of the first nine proposals ranked only fifth, and the tenth found the winner (Fig.~\ref{fig:shortlist}a). Sequential search recovered the same three models. At the pilot site the winner ranked 28th on the initial list. Both schedules selected the validation runner-up.
+
+We had specified three descriptive checks. Feedback should improve held-out Brier over matched MMD at two or more evaluation sites, reduce the three-site mean by at least 0.005 and exceed the exhaustive choice by at most 0.005 at each site. Reductions were 0.01250, 0.01282 and 0.00900 (Table~\ref{tab:sites}). The mean fell from 0.642511 to 0.631072 and all three choices matched exhaustive validation (Table~\ref{tab:cameras}). With small classifiers, one update saved only 0.016\,s over sequential fitting. Shared CPU feature extraction for the four sites took 241.14\,s.
+
+\textbf{What did a hit at site 171 accomplish?}
+The classifier trained on $DIJ$ labeled just eight of 48 held-out frames correctly. For 38 of the 40 mistakes, the true class was missing from $DIJ$. The classifier assigned the missing class zero probability. Across the three sites, feedback added just one correct prediction, from 65 to 66 of 144. Agreement with exhaustive validation measures the success of the search. Class coverage limits what even exhaustive search can achieve.
+
+\section{When do the first losses mislead?}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/rank_quality}
+  \caption{Can a source's estimated contribution transfer to a new triple? We rank the 440 untried triples by predicted loss before the bonus, then group every 22 consecutive positions. Curves and bands summarize measured ranks across configurations. Each panel reports mean within-configuration Spearman correlation. Both axes use rank 1 for the lowest loss.}
+  \label{fig:rankquality}
+\end{figure*}
+
+\subsection{Keeping the images and changing their partners}
+
+\begin{table}[t]
+  \centering
+  \caption{Optdigits. Four seeds use the same images under both partitions. The rank correlation covers 440 untried triples. Hits refer to one update. The last three columns report held-out Brier.}
+  \label{tab:digits}
+  \footnotesize
+  \setlength{\tabcolsep}{2pt}
+  \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+    \toprule
+    Pools & $\rho_s$ & Hits & Matched & One update & Full\\
+    \midrule
+    \tableinput tables/digits.tex
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+If sources contribute roughly the same way across partners, a few exchanges should reveal a useful order. To stress this assumption we repartition UCI Optdigits~\cite{digits}. For each of four seeds we hold 3,000 training examples, normalized 64-dimensional features and the target split fixed. We divide the training set by hash or PC1 into 15 sources of 200 digits. The 1,797 official test examples supply 256 screening, 512 validation and 1,029 held-out examples.
+
+On DomainNet, both partitions preserved the ordering signal. On digits, the mean rank correlation fell from 0.831 to $-0.118$ (Fig.~\ref{fig:rankquality}). Matched MMD found all four winners under PC1. Both feedback schedules missed all four and selected the same models, incurring 0.06680 more mean held-out loss than matched MMD (Table~\ref{tab:digits}). Even with 100 fits, neither feedback policy found a winner in any of these four configurations.
+
+Every hash triple contained all ten digit classes. Under PC1, 169 to 267 triples per seed lacked at least one class. The value of a source that supplies a missing digit depends on its partners. Repartitioning also changes feature distributions, so the comparison cannot isolate the effect of class coverage.
+
+\textbf{Do pairs carry additional information?}
+We performed a retrospective five-fold diagnostic on all 455 validation losses. For each fold, we fit 364 triples and predict the other 91, using either 15 source indicators or the 105 possible pair indicators. Each source indicator is half the sum of the pair indicators involving it. The pair model therefore includes the additive model. We use common folds, pool the out-of-fold predictions within each configuration and average $R^2$. On PC1 digits, $R^2$ rose from 0.095 to 0.910. On DomainNet PC1 it rose from 0.942 to 0.989. The richer model captures structure that the initial 15 observations cannot uniquely identify. This diagnostic consumes far more than 25 losses.
+
+\subsection{Changing how a triple is scored}
+
+\begin{table}[t]
+  \centering
+  \caption{Ridge classifiers on six DomainNet targets at five feature dimensions. M denotes matched MMD and U denotes one update. All columns under held-out Brier use the indicated calibration rule.}
+  \label{tab:ridge}
+  \footnotesize
+  \setlength{\tabcolsep}{1.7pt}
+  \begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+    \toprule
+    & & \multicolumn{2}{c}{Hits} & \multicolumn{3}{c}{Held-out Brier} \\
+    \cmidrule(lr){3-4}\cmidrule(l){5-7}
+    Ridge & Fits & M & U & M & U & Full \\
+    \midrule
+    \tableinput tables/ridge.tex
+    \bottomrule
+  \end{tabular*}
+\end{table}
+
+Each entry in Table~\ref{tab:ridge} uses the first DomainNet hash seed. We vary the feature dimension over 64, 96, 128, 256 and 512 using nested projections. Selection uses the second half of the validation set. Fixed ridge uses unit regularization and temperature. Calibrated ridge selects one of 81 temperatures from 0.01 to 100 on the first half for each candidate. Tuning regularization over $\{0.1,1,10\}$ costs three fits per candidate.
+
+With calibrated ridge, one update found five of 30 winners and matched MMD found fifteen. Yet one update reduced mean held-out Brier by 0.00169. Both the classifier and validation sample size differ from the logistic experiment.
+
+\section{Conclusion}
+
+A revised ranking changes the decision only when a candidate unique to one list beats the best shared choice. At site 171 a single observation moved a candidate from 29th to first, yet the winning model was already on the original list. On DomainNet, allocating ten trials by the first ranking instead of one raised the count from 25 to 37 hits at equal cost. Two updates yielded 40 hits and ten yielded 39.
+
+One update is attractive when fits can run in parallel and source effects carry across combinations. With 15 independent equations for 15 coefficients, the initial regression fits perfectly even when it has no predictive value. Its residuals cannot warn us when transfer fails. Detecting such failures with a few further trials remains open. Our experiments reuse small validation samples, including just 32 images per camera, and train classifiers on frozen features. Fine-tuning could change both the ranking and the cost of waiting.
+
+\noindent\textbf{AI disclosure.} \disclosure
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}

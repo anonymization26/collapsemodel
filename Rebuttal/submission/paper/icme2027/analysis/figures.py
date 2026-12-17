@@ -4,11 +4,12 @@ from statistics import mean
 import matplotlib
 matplotlib.use('Agg')
 from matplotlib import pyplot as plt
-from matplotlib.patches import Rectangle, Polygon
+from matplotlib.patches import Rectangle
 import numpy as np
 
 from replay import (D, FB, FULL, GAP, MC, MMD, PAPER, Q, SEQ, START, TRIPLE, X, curve,
-                    load, permutations, subset, values, rank_bins, ridge_summary)
+                    load, subset, values, rank_bins, ridge_summary, replay_feedback, site_example,
+                    source_code, budget_audit)
 
 INK = '#15293E'
 NAVY = '#345577'
@@ -51,42 +52,98 @@ def save(fig, stem):
     plt.close(fig)
 
 
+def feedback_rounds(dn):
+    """Two separate validation-only interventions at a fixed cost of 25 fits."""
+    a, b, _, _ = replay_feedback(dn)
+    left, right = a.sum(axis=0), b.sum(axis=0)
+    assert left[0] == 15 and left[-1] == right[0] == 37
+    fig, ax = canvas(252, 126)
+    label(ax, 1, 6, 'DomainNet', 8.2, INK, 'left', True)
+    label(ax, 251, 6, 'Validation matches out of 48', 8, SLATE, 'right')
+    line(ax, 1, 14, 251, 14)
+    label(ax, 75, 23, 'Vary the shortlist', 8.5, INK, bold=True)
+    label(ax, 205, 23, 'Vary updates', 8.5, INK, bold=True)
+    l = np.linspace(16, 136, 11)
+    r = np.linspace(166, 241, 4)
+    def py(v):
+        return 95 - v*1.35
+    for v in (0, 12, 24, 36, 48):
+        label(ax, 11, py(v), str(v), 7.2, SLATE, 'right')
+        line(ax, 16, py(v), 140, py(v), MUTED if v else SLATE, .5)
+        line(ax, 155, py(v), 251, py(v), MUTED if v else SLATE, .5)
+    ax.fill_between(l, py(left), py(0), facecolor=PALE, alpha=.45)
+    ax.plot(l, py(left), lw=1.5, color=TEAL, marker='o', ms=3.2, zorder=4)
+    for j in range(11):
+        if j in (0,1,3,10):
+            label(ax, l[j] + (2 if j == 0 else 0), py(left[j])+(6.5 if j==0 else -6.5), str(left[j]), 7.55, TEAL, bold=True)
+        if j in (0,1,3,5,8,10):
+            label(ax, l[j], 102.5, str(j), 7.55, SLATE)
+    for i,v in enumerate(right):
+        color = TEAL if i == 0 else NAVY
+        rect(ax, r[i]-6.1, py(v), 12.2, py(0)-py(v), color, zorder=2.2)
+        label(ax, r[i], py(v)-6, str(v), 7.55, color, bold=True)
+        label(ax, r[i], 102.5, str([1,2,5,10][i]), 7.55, SLATE)
+    label(ax, 75, 116, 'Fits chosen by feedback', 8.0, INK)
+    label(ax, 204, 116, 'Feedback rounds', 8.0, INK)
+    save(fig, 'feedback_rounds')
+
+
 def decision(data, u):
-    """One column per measured fit. No reconstruction of pixels or invented trials."""
-    fig, a = canvas(252, 205)
-    q = u['methods'][FB]['q']
-    val = np.array(u['validation'])[q]
-    chosen = int(val.argmin())
-    assert (u['target'], chosen, q[chosen]) == ('143', 19, 291)
-    x = np.arange(25) * 8.64 + 24
-    x[15:] += 15
-    yc = 23 + 8.22 * np.arange(15)
-    label(a, 16, 7, 'ID', 8.1, SLATE, 'right', True)
-    for lo, hi, name, c in [(0, 14, '15 initial fits', NAVY), (15, 24, '10 new fits', TEAL)]:
-        label(a, (x[lo]+x[hi])/2, 7, name, 9, c, bold=True)
-        line(a, x[lo]-4, 15, x[hi]+4, 15, c, 1.15)
-    mid = (x[14]+x[15])/2
-    a.annotate('', (mid+9, 7), (mid-9, 7), arrowprops={'arrowstyle': '-|>', 'lw': 1, 'color': INK})
-    for r, site in enumerate(data['sources']):
-        used = int(X[q[chosen], r])
-        label(a, 16, yc[r], site, 7.6, OCHRE if used else SLATE, 'right', bool(used))
-        for j, k in enumerate(q):
-            c = (NAVY if j < 15 else TEAL) if X[k, r] else CLOUD
-            if j == chosen:
-                c = OCHRE if used else GOLD
-            rect(a, x[j]-3.75, yc[r]-3.58, 7.5, 7.16, c)
-    rect(a, x[chosen]-4.0, yc[0]-4.3, 8, yc[-1]-yc[0]+8.6, 'none', edgecolor=OCHRE, linewidth=.8)
-    for v in (0., .5, 1.):
-        yy = 184-v*34
-        label(a, 16, yy, f'{v:g}', 7.7, SLATE, 'right')
-        line(a, 20, yy, 250, yy, MUTED if v else SLATE, .5)
-    for j, v in enumerate(val):
-        c = OCHRE if j == chosen else (NAVY if j < 15 else TEAL)
-        rect(a, x[j]-3.15, 184-v*34, 6.3, v*34, c)
-    label(a, 20, 197, 'Validation Brier', 8.35, INK, 'left', True)
-    label(a, 249, 197, 'Best fit  '+f'{val[chosen]:.3f}', 8.35, OCHRE, 'right', True)
-    a.annotate('', (x[chosen], 185), (x[chosen], 191),
-               arrowprops={'arrowstyle': '-|>', 'lw': .95, 'color': OCHRE, 'shrinkA': 0, 'shrinkB': 0})
+    """The score of an unseen triple comes from fifteen measured losses."""
+    assert len(data['sources']) == 15 and u['target'] == '171'
+    beta, pred, order, _, _, updated = site_example(u)
+    val = np.array(u['validation'])
+    winner = u['methods'][FULL]['winner']
+    assert order[9] == winner and source_code(winner) == 'DIJ'
+    assert [source_code(k) for k in (order[0], order[1], updated[0])] == ['GJN', 'DGJ', 'DIK']
+    fig, a = canvas(516, 174)
+    for x, name, color in [(1, '1   Measure 15 losses', NAVY),
+                           (183, '2   Estimate effects', TEAL),
+                           (308, '3   Fit 10 of the 440 remaining triples', INK)]:
+        label(a, x, 6.8, name, 9.05, color, 'left', True)
+    line(a, 1, 15, 166, 15, NAVY, 1)
+    line(a, 183, 15, 292, 15, TEAL, 1)
+    line(a, 308, 15, 515, 15, INK, 1)
+    for xx in (174.5, 300):
+        line(a, xx, 23, xx, 79, MUTED, .68)
+        line(a, xx, 102, xx, 173, MUTED, .68)
+        a.annotate('', (xx+7, 91), (xx-7, 91), arrowprops={'arrowstyle':'-|>', 'lw':1.05, 'color':SLATE})
+    pos = 5.2 + np.arange(15)*8.78
+    ys = 34 + 9.5*np.arange(15)
+    for j, xc in enumerate(pos):
+        label(a, xc, 23.3, chr(65+j), 7.3, NAVY, bold=True)
+    label(a, 150.6, 23.3, 'Loss', 7.65, NAVY, bold=True)
+    for row, idx in enumerate(Q):
+        yy = ys[row]
+        for j, xc in enumerate(pos):
+            rect(a, xc-3.9, yy-4.2, 7.8, 8.4, NAVY if X[idx,j] else CLOUD)
+        label(a, 165.5, yy, f'{val[idx]:.4f}', 7.5, INK, 'right')
+    label(a, 183.5, 23.3, 'ID', 7.5, TEAL, 'left', True)
+    label(a, 242, 23.3, 'Loss coefficient', 7.5, TEAL, bold=True)
+    for j, b in enumerate(beta):
+        yy = ys[j]
+        active = j in TRIPLE[order[0]]
+        color = TEAL if active else SLATE
+        label(a, 188, yy, chr(65+j), 7.6, color, bold=active)
+        rect(a, 197, yy-2.8, 61*b/.52, 5.6, TEAL if active else '#B8C9D2')
+        label(a, 291.4, yy, f'{b:.4f}', 7.45, color, 'right', active)
+    for x, t in [(316,'No.'),(341,'Set'),(382,'Predicted'),(436,'Measured'),(493,'Rank')]:
+        label(a, x, 23.4, t, 7.75, SLATE, bold=True)
+    for j, idx in enumerate(order[:10]):
+        yy = 36.5 + 11.55*j
+        col = TEAL if j==0 else OCHRE if idx==winner else INK
+        if j in (0,9):
+            rect(a, 308, yy-5.4, 207, 10.8, '#DEF3ED' if j==0 else GOLD)
+        elif j%2==0:
+            rect(a, 308, yy-5.4, 207, 10.8, '#F1F5F7')
+        for x, t in [(316, str(j+1)), (341, source_code(idx)), (382, f'{pred[idx]:.4f}'),
+                     (436, f'{val[idx]:.4f}'), (493, str(u['shortlist'][j]))]:
+            label(a, x, yy, t, 7.75, col, bold=j in (0,9))
+    line(a, 308, 149, 515, 149, MUTED)
+    label(a, 308, 156, 'GJN', 7.8, TEAL, 'left', True)
+    label(a, 331, 156, 'Top prediction, measured rank 114', 7.75, INK, 'left')
+    label(a, 308, 167, 'DIJ', 7.8, OCHRE, 'left', True)
+    label(a, 331, 167, 'Last proposal, lowest validation loss', 7.75, INK, 'left')
     save(fig, 'camera_selection')
 
 
@@ -125,7 +182,7 @@ def shortlist(cams, dn):
         label(a, xx, 109, str(15+j), 7.6, SLATE)
     label(a, (x[0]+x[-1])/2, 121, 'Total classifiers fitted', 8, INK)
     for m, c, tag, mark, delta in [(MC, OCHRE, 'MMD', 's', 0), (SEQ, NAVY, 'Sequential', '^', -9),
-                                  (FB, TEAL, 'Two batches', 'o', 10)]:
+                                  (FB, TEAL, 'One update', 'o', 10)]:
         arr = curve(dn, m)
         yy = py(arr)
         a.plot(x, yy, color=c, linestyle='--' if m == SEQ else '-', linewidth=1.48 if m == FB else 1.1,
@@ -166,27 +223,6 @@ def targets(dn):
     label(a, 127, 136, 'Held-out Brier reduction vs. matched MMD  (×10⁻³)', 8.15, INK)
     save(fig, 'domain_effects')
 
-
-def orders(dn):
-    z = permutations(np.array([u['validation'] for u in dn]), np.array([u['mmd'] for u in dn]))
-    assert np.array_equal(np.median(z, axis=0), [1, 39, 13])
-    fig, a = canvas(252, 105)
-    x = lambda v: 25 + v * 4.53
-    y = lambda v: 78 - v * 1.10
-    for v in (0, 15, 30, 45):
-        line(a, x(-.7), y(v), x(48), y(v), MUTED if v else SLATE, .6)
-        label(a, 19.5, y(v), f'{v}%', 7.55, SLATE, 'right')
-    for v in range(0, 49, 6):
-        label(a, x(v), 86, str(v), 7.8, SLATE)
-    for j, color, pos, name in ((0, NAVY, 41, 'First 15'), (2, OCHRE, 101, 'Matched MMD'), (1, TEAL, 204, 'Two batches')):
-        hist = np.bincount(z[:, j], minlength=49)/len(z)*100
-        for k, v in enumerate(hist):
-            if v:
-                rect(a, x(k)-1.9, y(v), 3.8, y(0)-y(v), color)
-        label(a, pos, 6.5, name, 8.2, color, bold=True)
-        label(a, pos, 17.6, 'Median '+str(int(np.median(z[:, j]))), 7.85, color)
-    label(a, 127, 99, 'Exact matches per permutation (out of 48)', 8.25, INK)
-    save(fig, 'source_order')
 
 def rank_quality(dn, od):
     # Both axes refer to the same 440 triples held out from the first batch.
@@ -240,7 +276,7 @@ def tables(data, cams, dn, od):
     def bold(s):
         return r'\textbf{' + s + '}'
     named = {START: 'Initial 15', MMD: 'Direct MMD', MC: 'Matched MMD', D: 'D-design + 1',
-             GAP: 'LinGapE-FB + 1', SEQ: 'Sequential', FB: bold('Two batches'), FULL: 'Exhaustive'}
+             GAP: 'LinGapE-FB + 1', SEQ: 'Sequential', FB: bold('One update'), FULL: 'Exhaustive'}
     rows = []
     for i, u in enumerate(cams):
         if i == 3:
@@ -266,6 +302,7 @@ def tables(data, cams, dn, od):
         rows.append([named[m], *hits, sum(hits), f"{1000*values(dn, m, 'gap').mean():.3f}",
                      brier(dn, m), f"{100*values(dn, m, 'accuracy').mean():.2f}"])
     write_table('domains', rows)
+    write_table('budgets', [row[:6] for row in budget_audit(dn)])
     rows = []
     for s in ('hash', 'pc1'):
         units = subset(od, s)
@@ -283,9 +320,9 @@ if __name__ == '__main__':
     data, cams, dn, od = load()
     FIGS.mkdir(exist_ok=True)
     TABLES.mkdir(exist_ok=True)
-    decision(data, cams[0])
+    decision(data, cams[1])
     shortlist(cams, dn)
     targets(dn)
-    orders(dn)
+    feedback_rounds(dn)
     rank_quality(dn, od)
     tables(data, cams, dn, od)

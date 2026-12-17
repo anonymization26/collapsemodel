@@ -1,0 +1,298 @@
+% Companion reading edition. Only the English SPS manuscript is for review.
+\documentclass[UTF8,zihao=-4,fontset=fandol,a4paper]{ctexart}
+\usepackage[top=23mm,bottom=22mm,left=22mm,right=22mm,headheight=15pt,headsep=9pt,footskip=24pt]{geometry}
+\usepackage{amsmath,amssymb,array,booktabs,graphicx,xcolor}
+\usepackage[unicode,hidelinks]{hyperref}
+\setmainfont{texgyretermes-regular.otf}[BoldFont=texgyretermes-bold.otf,ItalicFont=texgyretermes-italic.otf,BoldItalicFont=texgyretermes-bolditalic.otf]
+\setsansfont{texgyreheros-regular.otf}[BoldFont=texgyreheros-bold.otf,ItalicFont=texgyreheros-italic.otf,BoldItalicFont=texgyreheros-bolditalic.otf]
+\definecolor{Ink}{HTML}{142C43}
+\definecolor{Sea}{HTML}{006B68}
+\definecolor{Soft}{HTML}{496172}
+\definecolor{Rule}{HTML}{C1D1D6}
+\hypersetup{pdftitle={选择训练数据需要几轮验证反馈？},pdfauthor={},pdfsubject={中文阅读稿}}
+\linespread{1.0}
+\setlength{\parindent}{2em}
+\setlength{\parskip}{3.8pt}
+\setlength{\abovedisplayskip}{6pt}
+\setlength{\belowdisplayskip}{6pt}
+\newcommand{\cnbody}{\fontsize{11}{17.2}\selectfont}
+\newcommand{\densebody}{\fontsize{10.55}{15.7}\selectfont\setlength{\parskip}{3.2pt}}
+\newcommand{\headfont}{\color{Ink}\sffamily\bfseries}
+\makeatletter
+\let\tableinput\@@input
+\def\ps@reading{%
+  \def\@oddhead{\vbox{\hbox to \textwidth{{\sffamily\small\color{Sea}训练数据源选择}\hfil{\sffamily\small\color{Soft}中文阅读稿}}\vskip 4pt\color{Rule}\hrule height .5pt}}%
+  \let\@evenhead\@oddhead
+  \def\@oddfoot{{\sffamily\fontsize{8.3}{10}\selectfont\color{Soft}How Many Rounds of Validation Feedback Does Training Data Selection Need?}\hfil{\sffamily\bfseries\color{Sea}\thepage}}%
+  \let\@evenfoot\@oddfoot}
+\makeatother
+\pagestyle{reading}
+\raggedbottom
+\newcommand{\pageheading}[2]{%
+  \par\noindent{\headfont\fontsize{19}{25}\selectfont\textcolor{Sea}{#1}\quad #2}\par\smallskip}
+\newcommand{\topic}[1]{\par\addvspace{7pt}\noindent{\headfont\fontsize{13.2}{17}\selectfont #1}\par\nobreak}
+\newcommand{\lead}[1]{{\headfont #1}\hspace{.55em}}
+\newcommand{\legendtext}[2]{\par\noindent\begingroup\color{Soft}\fontsize{9.6}{13.5}\selectfont{\sffamily\bfseries\color{Sea}#1}\hspace{.7em}#2\par\endgroup}
+\newcommand{\graphic}[2]{\par\noindent\makebox[\linewidth][c]{\includegraphics[width=#1\linewidth]{figures/#2}}\par}
+\newcommand{\captionline}[2]{\par\addvspace{5pt}\noindent{\sffamily\bfseries\color{Sea}表 #1}\hspace{.6em}{\headfont #2}\par\nobreak}
+\newcommand{\tb}{\fontsize{10.25}{13}\selectfont\renewcommand{\arraystretch}{1.13}\setlength{\tabcolsep}{3pt}}
+\newcommand{\pair}[2]{\par\noindent\begin{minipage}[t]{.48\linewidth}\vspace{0pt}#1\end{minipage}\hfill\begin{minipage}[t]{.48\linewidth}\vspace{0pt}#2\end{minipage}\par}
+\begin{document}
+\cnbody
+\makeatletter
+\immediate\write\@auxout{\string\citation{bibstyle}}
+\makeatother
+\noindent{\headfont\fontsize{23}{29}\selectfont 选择训练数据需要几轮验证反馈？}\par
+\noindent{\color{Soft}\fontsize{11.8}{15}\selectfont How Many Rounds of Validation Feedback Does Training Data Selection Need?}\par
+\smallskip
+
+\noindent\lead{摘要}候选训练集常常共享数据源，一次训练的验证结果也能指导后续选择。每次都等结果出来再做决定，收益有多大？我们从 15 个来源中选 3 个，共有 455 种组合，预算只够在固定特征上拟合 25 个分类器。我们用首批 15 个实测验证损失估计各来源的作用，再分批选出后 10 个组合。在 DomainNet 的 48 个配置中，更新 1、2、5、10 轮分别有 37、40、38、39 次选中穷举验证最优模型，固定分布匹配为 15 次。一轮反馈和逐次反馈有 43 次尝试了不同的组合，却有 41 次留下同一个模型。使用缓存特征和四个工作进程时，一轮反馈将平均搜索时间从逐次反馈的 1.958 秒缩短至 1.153 秒。在 iWildCam 三个预设站点，相比固定分布匹配，一轮反馈将平均留出 Brier 损失从 0.6425 降至 0.6311。将同一批手写数字重新分组后，预测排名失去参考价值，逐次更新在四个配置中也都未命中。
+
+\topic{1\quad 还剩十次训练机会，值得逐次等待吗？}
+
+假设我们要在一个新环境中识别物体，手上有几批来自不同环境的带标签图像。某一批图像恰好补齐了第一份训练集缺少的类别，放进另一份训练集里却可能只是重复已有的内容。要知道哪些数据放在一起最好，最直接的办法是逐一训练，代价也随组合数迅速增加。
+
+每次训练都有两种收获。我们得到一个可以留用的分类器，也知道了这一组数据搭配起来的效果。比如，两个模型分别用 $A+B+C$ 和 $A+B+D$ 训练。在目标验证集上比较它们，就能看到把 $C$ 换成 $D$ 的影响。如果换一组搭档后这个差异仍然存在，即使我们最终放弃这两个模型，它们也能指导下一次选择。
+
+现在还剩十次机会，设备足够让十个模型同时开工。等第一个结果出来，我们就有机会改选第二个组合。此后每等一次，都可以再改一次。\textbf{改动了训练名单，最后留下的模型也会变吗？}
+
+\pair{\graphic{1}{feedback_rounds}
+\legendtext{图 1}{每次都训练 25 个模型。左图改变后十个名额中由反馈决定的数量，剩余名额按分布匹配补齐。右图让反馈决定全部十个名额，只改变更新的轮数。纵轴是选中穷举验证最优组合的次数。}}{%
+\densebody
+\lead{一份排名能指导几次选择}在 DomainNet~\cite{peng2019} 上，固定前 15 次训练后，后十个名额都按分布匹配选，48 个配置中命中 15 次。让反馈选第一个，命中升到 25 次。让同一份排名选满十个，命中升到 37 次。
+
+\lead{排名需要重算几次}每多试一个就重算，命中 39 次。第一份名单里，排在首选之后的组合也值得试。我们用 iWildCam~\cite{beery2018,wilds,iwildcam} 追踪一个直到最后才入选的组合，再用手写数字检验这种选择何时会失效。}
+
+\topic{2\quad 相关工作}
+\densebody
+视觉迁移可以组合已有模型~\cite{agostinelli2022}，或根据目标分布选样本~\cite{tarot}。DaSH~\cite{dash} 按层次选择整批数据。我们观测的是三个来源合在一起的损失。
+
+Datamodels~\cite{datamodels} 从训练子集预测模型输出，DsDm~\cite{dsdm} 将它用于数据选择，RegMix~\cite{regmix} 用小规模训练预测数据配比的效果。我们的每次试验都能产生一个可直接留用的模型。组合选择中的整体反馈~\cite{rejwan}、线性实验设计和最优臂识别~\cite{fiez,xu2018} 研究如何分配观测机会，分批探索~\cite{batchcost} 进一步考虑更新次数。我们考察线性近似有误时，等待新结果的收益。
+
+
+\clearpage
+\densebody
+\pageheading{3}{从十五个验证损失到一份训练名单}
+
+\graphic{1}{camera_selection}
+\legendtext{图 2}{iWildCam 站点 171 的实际记录。左图每行是一份训练集，三个深色格标出使用的来源，右侧是实测损失。中图是解方程得到的来源系数。右表按推荐顺序列出第二批十个组合的预测值、实测值和在全部 455 个组合中的实测名次。第一推荐 $GJN$ 排第 114，最后一个入选的 $DIJ$ 排第一。}
+
+\topic{3.1\quad 反馈怎样从一个模型传给下一个模型}
+第一个模型做图像分类。它在三个来源上训练，输出类别概率向量 $p_i(z)$。在同一验证集 $V$ 上，与真实标签的独热向量 $e_y$ 比较，得到多分类 Brier 损失~\cite{brier}。
+\begin{equation}
+ L_i=|V|^{-1}\sum_{(z,y)\in V}\|p_i(z)-e_y\|_2^2 .
+\end{equation}
+
+第二个模型做线性回归。它的输入是一行 15 个数 $x_i^\top$，选中的三个来源记 1，其余记 0。上一步得到的 $L_i$ 就是它要预测的值。例如，$ABC$ 的预测损失等于 $\widehat\beta_A+\widehat\beta_B+\widehat\beta_C$。系数越小，回归模型越倾向于把这个来源放进新的组合。系数反映它在已观察到的搭配中的作用，换了搭档，作用也可能改变。
+
+\lead{为什么先试这 15 个组合}如果两个来源每次都一起出现，就分不清它们各自的作用。把全部 455 行排成矩阵 $X$，从空集 $Q$ 开始，每次选出一行，使它投影到已选行张成的空间后，残差平方范数最大。开头五组互不重叠，接下来十组把最初一起出现的来源拆开。最终 $Z=X_Q$ 满秩。在不引入额外先验时，识别 15 个系数至少需要 15 次观测。每行恰有三个 1，固定偏移量可均摊进系数。
+
+\lead{如何排出后十个名额}取得首批损失 $L_Q$ 后，求解 $Z\widehat\beta=L_Q$。对剩余 440 个组合分别计算
+\begin{align}
+ \widehat L_i&=x_i^\top\widehat\beta=a_i^\top L_Q, &a_i&=Z^{-\top}x_i,\\
+ s_i&=\widehat L_i-\lambda h_i, &h_i&=\|a_i\|_2 .
+\end{align}
+每个预测值都是首批损失的加权和。$h_i$ 衡量预测对首批观测扰动的敏感程度。固定 $\lambda=0.001$，预测接近时略微优先尝试敏感度高的组合。取 $s_i$ 最小的十组一起训练。首批选行和后续排序得分保留十二位小数，并列时按来源编号的字典序决定。
+
+\lead{哪个模型留下来}预测只决定尝试顺序。我们用未经舍入的实测验证损失，在已试过的 25 个模型 $S$ 中选出 $\widehat i=\arg\min_{i\in S}L_i$。若它与全部 455 个模型中验证损失最低的 $i^\star$ 相同，就记一次\textbf{命中}。模型选定后才在独立留出图像上评估。
+
+\topic{如果等到第 16 次结果再做决定呢？}
+站点 171 的 $GJN$ 预测损失为 $0.28132+0.28455+0.29571\approx 0.862$，实测却是 1.062。这个意外结果让逐次搜索改变了选择。$DGJ$ 的预测损失从 0.875 升至 0.958，$DIK$ 从 0.976 降至 0.929，推荐顺序从第 29 跃至第 1。于是第 17 次试验，逐次搜索改选了原名单里没有的 $DIK$。
+
+
+
+
+\clearpage
+\densebody
+\pageheading{3.2}{一个新的验证结果怎样改动整份排名}
+设 $j$ 为第一个推荐组合。把它的实测损失加进最小二乘回归，组合 $i$ 的预测值会发生以下变化。
+\begin{equation}
+ \widehat L_i^{(16)}-\widehat L_i^{(15)}
+ =\frac{a_i^\top a_j}{1+\|a_j\|_2^2}\bigl(L_j-\widehat L_j^{(15)}\bigr).
+\end{equation}
+令 $u=Z(\beta-\widehat\beta)$，新的最小二乘目标可写成 $\|u\|_2^2+(L_j-\widehat L_j^{(15)}-a_j^\top u)^2$，对 $u$ 求解即得到上式。等号右侧括号里是刚刚观察到的预测误差。前面的系数有正有负，所以同一个结果可以让不同组合的排名朝相反方向变化。
+
+在站点 171，两条路径最后却选中了同一个 $DIJ$。它是逐次搜索追加的第六个组合，也是一轮反馈名单上的第十个。
+
+\topic{3.3\quad 预测有误，为什么还可能选对？}
+若验证最优组合已在首批中，后续搜索一定会保留它。否则，把它的下标简写为 $*$。长度为 $k$ 的名单要包含它，恰好只需排在它前面的竞争者少于 $k$ 个。对任意可加近似 $L_i=x_i^\top\theta+r_i$，残差 $r_i$ 包括来源之间的交互作用。首批拟合能精确穿过 15 个观测点，但其他组合的预测误差是 $a_i^\top r_Q-r_i$。
+
+设 $\|r_Q\|_2\leq\rho$，首批以外的 $|r_i|\leq\eta$。一个未试过的组合 $i$ 能排到最优组合之前，必须满足
+\begin{equation}
+ L_i-L_*\leq\rho\|a_i-a_*\|_2+2\eta+\lambda(h_i-h_*)+\epsilon .
+\end{equation}
+将两者的预测误差代入 $s_i-s_*\leq\epsilon$，利用柯西施瓦茨不等式即可得到上式，$\epsilon=10^{-12}$ 为舍入留出余量。满足条件的竞争者若少于 $k$ 个，最优组合就一定入围。两者共有的误差会抵消，两者相对次序的变化才会影响入围。选择时并不知道残差上界，无法事先用它保证名单足够长。
+
+\topic{4\quad 固定训练次数，分开检验两个问题}
+\lead{一份排名能指导几次选择}所有核心对照都先训练相同的 15 个组合。接下来取反馈排名前 $k$ 个，余下 $10-k$ 个按分布差异从小到大补齐，跳过已选项。设 $F_i,T$ 分别为候选来源和独立无标签目标样本的特征矩阵，行数为 $n,m$。采用二次核 $(u^\top v)^2$ 对应的经验最大均值差异（MMD）平方~\cite{gretton}，
+\begin{equation}
+ d_i=\|F_i^\top F_i/n-T^\top T/m\|_F^2.
+\end{equation}
+$k=0$ 是共享首批的 MMD，$k=10$ 是一轮反馈。两者最后都用相同的带标签验证集选模型。每种方案拟合 25 个分类器，占全部组合的 5.5\%，这个比例只计算拟合次数，不能换算成节约的标注量或总用时。
+
+\lead{排名需要重算几次}固定 $k=10$，将十次训练均分为 $R\in\{1,2,5,10\}$ 轮。每轮开始前用已有全部结果重做最小二乘估计，更新 $h_i^2=x_i^\top(X_S^\top X_S)^{-1}x_i$。一轮选满十个，十轮则每轮只选一个。图 1 的中间设置和表 2 的预算对照均用已存的 DomainNet 验证损失做事后回放。
+
+\lead{其他对照}直接 MMD 取分布差异最小的 25 组。D 设计逐次最大化 $h_i$，选满 24 组。DomainNet 上还比较固定预算版 LinGapE，它用权重 0.001 的方向不确定性项寻找挑战者，再选最能降低两者差值方差的组合。这两种方法都用第 25 次机会拟合预测最好的未试组合，表中记为 $+1$。随机对照按 20 个预设顺序各补十组，取平均。
+
+\lead{训练与评估}两组图像实验固定 ResNet-50~\cite{he2016} 的 ImageNet-1K V2 权重，将归一化的 2,048 维特征用共享随机符号矩阵投影到 128 维，再次单位化。无截距逻辑回归用 L-BFGS，$C=1$，容差 $10^{-6}$，最多迭代 1,000 次。缺失类别概率为零。离线拟合所有 455 个组合供策略比较，每种策略只能看到自己请求的验证损失。先锁定选择，再评估留出集 Brier 损失和准确率。计时另行执行各策略请求的训练任务。
+
+\clearpage
+\densebody
+\pageheading{5}{第一份排名里有多少值得试的组合？}
+\lead{DomainNet}六个视觉域轮流作为目标。从清洗后的 345 类中按类别编号哈希选取 100 类，种子为 20261117。其余五域各提供 1,536 张训练图，按图像标识哈希排序或沿投影前的中心化特征第一主成分（PC1）排序，每域等分为三个 512 张的来源。每个组合训练时共用 1,536 张图。目标域从训练集提供 512 张无标签筛查图和 1,024 张验证图，从测试集提供 2,048 张留出图。种子 20261117 至 20261120 控制投影和哈希分池。四个种子、两种分池共享图像，48 个配置是六个域上的重复测量。
+
+\graphic{1}{shortlist}
+\legendtext{图 3}{左图每格为该组合在相机站 455 个实测验证损失中的名次。右图按原记录的推荐顺序逐个查看，在 DomainNet 上累计有多少次与穷举验证的选择一致。这里横轴上的拟合次数从 15 增至 25，图 1 则始终固定为 25。}
+
+\topic{5.1\quad 机会变多了，还是后面的推荐也有用？}
+首批 15 次训练在 8 个配置上已经命中。试完首选再找回 13 个，命中数升至 21。排在第二至第十的组合又找回 16 个，总数达到 37。首批未命中的 40 个配置里，固定 MMD 只找回 7 个，一轮反馈找回 29 个，包含 MMD 找回的全部 7 个。
+
+多试九次本身就可能提高命中率。为此，我们保留反馈的首选，余下九个名额按 MMD 补齐，命中从 21 升至 25。给定相同的 25 次训练机会，改用反馈排名第二至第十的组合，命中升至 37。即使只采用前三个推荐、另七个按 MMD 补齐，也能命中 34 次。第一份排名在首选之后仍然提供了有用的信息。
+
+\captionline{1}{DomainNet 的验证命中次数与留出表现}
+\noindent{\tb\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+策略 & 哈希分池 & PC1 分池 & 总命中 & 验证差 & Brier 损失 & 准确率（\%）\\
+\midrule
+\tableinput tables/domains.tex
+\bottomrule
+\end{tabular*}}
+\legendtext{说明}{每种分池 24 个配置。验证差为相对最低验证损失的平均差值，放大 1,000 倍。中间六行均拟合 25 次。}
+
+\lead{留出表现}与共享首批 MMD 相比，一轮反馈让留出集的平均 Brier 损失从 0.919671 降至 0.916088，随机补十个的均值为 0.922322。使用 D 设计和 LinGapE 时，命中数差异较大，留出损失均值却和一轮反馈相差不到 0.001。各策略都用验证 Brier 选模型。
+
+\lead{换一个指标}总体准确率从共享首批 MMD 的 23.72\% 升到一轮反馈的 24.87\%。但如果用负对数似然衡量，结果从 3.922 恶化至 3.948（真实类别概率下限 $10^{-15}$）。
+
+\clearpage
+\densebody
+\pageheading{5.2}{换了训练名单，最终模型变了吗？}
+\pair{\graphic{1}{domain_effects}
+\legendtext{图 4}{留出损失的平均降幅和四个种子的范围。正值表示反馈更好，右列为命中数。}}{%
+\densebody
+\lead{选得更准，预测也更好吗}与共享首批 MMD 相比，反馈在 25 个配置上损失更低，16 个持平，7 个更高。平均降幅为 0.00358，中位数仅为 0.00010。轮流去掉任一目标域，剩余平均降幅在 0.00285 至 0.00430 之间。在 Clipart 上，哈希分池时平均损失增加 0.00107，PC1 分池时却降低 0.01312。Real 两者持平。Quickdraw 只命中 2 次，平均降幅为 0.00003。}
+
+\topic{新推荐的组合，有几个能胜过两份名单里共有的最佳选择？}
+后十个名额里，两份名单平均重合 7.67 个。48 个配置中，逐次更新改动了 43 份名单，但有 36 次留下的模型没变。加上名单相同的 5 次，\textbf{共 41 次选中同一个模型}。
+
+\captionline{2}{不同预算下，搜索过程和最终结果有多大差别}
+\noindent{\tb\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+拟合次数 & 所试组合不同 & 最终模型相同 & 其中来自首批以外 & 一轮命中 & 逐次命中\\
+\midrule
+\tableinput tables/budgets.tex
+\bottomrule
+\end{tabular*}}
+\legendtext{说明}{每行均为 48 个配置。首批 15 次之后，一轮反馈一次选满剩余名额，逐次反馈每次只选一个。}
+
+41 次相同选择中有 32 次来自后十个名额。放宽至 100 次拟合，两种方法每次试的组合都有差别，最终却 48 次都选中了同一模型，其中两次共同错过了验证最优组合。
+
+回到 25 次预算，两者都命中 36 次，仅逐次更新命中 3 次，仅一轮反馈命中 1 次，两者都错过 8 次。最终选择不同的 7 个配置里，逐次更新有 5 次验证损失更低，换到留出集有 4 次更低。一轮反馈未命中的 11 个配置里，入选模型最差排第 14，最大验证差为 0.00082。与穷举验证相比，留出损失 3 次更低，8 次更高。两种更新方式均值相近，尚不能据此判定它们等价。
+
+\lead{多等几轮能多找回几个吗}把后十个名额均分为 1、2、5、10 轮，分别命中 37、40、38、39 次。两轮保留了一轮的 37 次命中，又找回 3 个。增加更新次数也可能挤掉好的候选，不能据此为新任务预定最佳轮数。
+
+\lead{时间花在哪里}在 Xeon Gold 6133 上缓存特征，取哈希分池首个种子，每个工作线程限用一个 BLAS 线程，按域取三次中位数后平均。四个工作线程下，一轮反馈用时 1.153 秒，逐次更新 1.958 秒，穷举 19.310 秒。只有一个工作线程时，前两种方法分别为 3.306 和 3.332 秒。Clipart 从 8,704 张原图开始，用 V100 提取特征、单线程拟合，各测一次，三者分别耗时 19.65、19.60 和 76.48 秒。等待时间的差别主要取决于并行条件。
+
+\lead{初始编号和探索项}按原编号，最先选的五个组合各取自一个域。我们随机打乱来源编号 512 次（种子 20261213），每次让 48 个配置共用同一排列。首批命中从 8 个降至中位数 1 个，最终一轮反馈命中数的中间 50\% 为 37 至 40，共享首批 MMD 为 12 至 14。主结果沿用原编号。将式（3）的探索项去掉，48 个配置中有 47 个最终模型不变，命中仍为 37 个，四个相机站的选择也不变。
+
+
+\clearpage
+\cnbody
+\pageheading{5.3}{当一个来源对应一个真实相机站}
+WILDS 中的 iWildCam v2.0 有 182 类。15 个训练站每站取 96 张，每次训练 288 张。四个目标站来自官方分布外验证集，各提供 16 张无标签筛查图、32 张验证图和 48 张留出图。我们用元数据和种子 20261201 预先固定站点、连拍序列和帧，每段连拍只取一帧，未用官方测试集。站点 66 是单列的技术试点。
+\captionline{3}{各站留出集 Brier 损失和一轮反馈的分类结果}
+\noindent{\tb\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+站点 & 共享首批 MMD & 一轮反馈 & 穷举验证 & 正确预测 & 类别未覆盖\\
+\midrule
+\tableinput tables/sites.tex
+\bottomrule
+\end{tabular*}}
+\legendtext{说明}{最后一列指真实类别未出现在所选组合训练集中的留出图像数。站点 66 为试点，不参与三站均值。}
+\captionline{4}{三个预设评估站的等权均值}
+\noindent{\tb\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+策略 & 拟合次数 & 命中 & Brier 损失 & 准确率（\%） & 用时（秒）\\
+\midrule
+\tableinput tables/camera_means.tex
+\bottomrule
+\end{tabular*}}
+\legendtext{说明}{Matched MMD 共享首批，Sequential 为逐次反馈，One update 为一轮反馈。计时使用两个 CPU 工作线程和缓存特征，先取各站三次运行的中位数，再对三站取平均。}
+
+\topic{十个候选的先后次序有多重要？}
+三个预设站的首批都未命中。站点 320 补试第一个就找到，143 要到第五个，171 前九个推荐中最好的一项也只排第五，第十个才命中。逐次反馈也命中三站。试点站的验证最优组合排在推荐名单第 28 位，两种方案都选中了实测第二名。
+
+与共享首批 MMD 相比，一轮反馈使三个站的留出损失分别降低了 0.01250、0.01282 和 0.00900，平均从 0.642511 降至 0.631072。实验达到了事先设定的三个描述性条件，即至少两站损失下降、平均降幅至少 0.005、每站损失最多比穷举验证高 0.005。这里每个模型很小，一轮反馈比逐次更新平均只快 0.016 秒。四站共用的 CPU 特征提取耗时 241.14 秒，未计入表 4。
+
+\noindent{\tb\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lcccccccccc@{}}
+\toprule
+追加顺序 & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 & 9 & 10\\
+\midrule
+一轮反馈 & GJN & DGJ & DGN & GIJ & DJN & GIN & IJN & GJK & DGI & \textbf{\textcolor{Sea}{DIJ}}\\
+逐次反馈 & GJN & DIK & DGJ & DJK & DGI & \textbf{\textcolor{Sea}{DIJ}} & DGK & DIM & DJM & IJK\\
+\bottomrule
+\end{tabular*}}
+\legendtext{选型记录}{站点 171 的每个字母代表图 2 中的一个来源。上排是一次排定的推荐顺序，下排是逐次选择顺序。}
+
+\lead{回到站点 171}首批结果成功把 $DIJ$ 排进十个候选，留下的分类器却只认对 48 张留出图中的 8 张。40 张错例里，有 38 张的真实类别根本没在 $DIJ$ 中出现过，模型给这些类别的概率为零。三站合计，反馈只多认对了一张，从 65/144 变成 66/144。搜索能够找到验证集上最好的已有组合，实际识别效果还取决于训练集能覆盖哪些类别，以及验证集能否代表新图像。
+
+
+\clearpage
+\densebody
+\pageheading{6}{首批结果何时会误导后续选择？}
+\graphic{1}{rank_quality}
+\legendtext{图 5}{剩余 440 个组合按未加探索项的预测损失排序，每 22 名一组。曲线和色带表示实测名次的中位数和中间 50\%，虚线为理想排序，$\rho_s$ 为平均 Spearman 秩相关系数。}
+
+\lead{6.1\quad 保持图像不变，只改变搭配方式}UCI Optdigits~\cite{digits} 使用四个种子。每次把相同的 3,000 个训练样本按哈希或 PC1 均分为 15 组，使用归一化的 64 维特征。官方测试集按 256、512、1,029 个样本固定用于筛查、验证和留出评估。
+\captionline{5}{Optdigits 的预测排名与留出集 Brier 损失}
+\noindent{\tb\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+分池 & $\rho_s$ & 反馈命中 & 共享首批 MMD & 一轮反馈 & 穷举验证\\
+\midrule
+\tableinput tables/digits.tex
+\bottomrule
+\end{tabular*}}
+
+PC1 分池保留了 DomainNet 的排序信息，手写数字的秩相关却从 0.831 降至 $-0.118$。MMD 四次都命中，两种反馈都未命中，入选模型相同，平均损失多出 0.06680。预算增至 100 次，仍无命中。
+
+哈希分池的所有组合都覆盖十类。PC1 分池后，每个种子下有 169 至 267 个组合至少缺一类。一个来源能补足哪些数字，取决于搭档。分池也改变了特征分布，差距不能完全归因于缺类。
+
+\lead{加入两两搭配}对 455 个验证损失事后做五折分析，每折用 364 个组合拟合、预测其余 91 个。用同一划分比较 15 个来源变量和 105 个配对变量。每个来源变量等于含它的配对变量之和的一半，因此配对模型也能表达可加效应。各配置汇总折外预测后计算 $R^2$。PC1 分池下，数字的均值从 0.095 升至 0.910，DomainNet 从 0.942 升至 0.989。15 次观测无法确定 105 个系数，选型时未用。
+
+\topic{6.2\quad 换一种分类器，结果还成立吗？}
+对 DomainNet 哈希分池的首个种子，使用 64、96、128、256、512 维嵌套投影和后半验证集选模型。固定组用单位正则和温度。校准组用前半验证集为每个候选从 0.01 至 100 的 81 个温度中选一个。调参组再从 $\{0.1,1,10\}$ 选正则系数，拟合次数增至三倍。
+\captionline{6}{岭回归在六个目标域和五种投影维度上的结果}
+\noindent{\tb\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+设置 & 拟合次数 & M 命中 & U 命中 & M 损失 & U 损失 & 穷举损失\\
+\midrule
+\tableinput tables/ridge.tex
+\bottomrule
+\end{tabular*}}
+\legendtext{说明}{M 为共享首批 MMD，U 为一轮反馈，两者各选 25 个组合。}
+
+校准后一轮反馈命中 5 次，MMD 命中 15 次，前者平均留出损失却低 0.00169。分类器和选型用的验证样本量都发生了变化，不能将差异单独归因于分类器。
+
+
+\clearpage
+\cnbody
+\pageheading{7}{结论}
+多等一次训练结果，究竟会改变什么？站点 171 的一次观测让原来排第 29 的组合升到第一，却没有改变最后留下的模型。在 DomainNet 上，同样训练 25 次，采用反馈排名中的十个推荐，命中次数从只采纳首选时的 25 次升到 37 次。分两轮选，命中 40 次。每试完一个就重选，命中 39 次。逐次更新经常改动训练名单，最终选中的模型却大多相同。
+
+如果换了搭档之后，一个来源的作用仍然稳定，就有理由用第一份排名选出多个组合并行训练。最棘手的问题是如何及早发现失败。首批 15 个观测刚好可以解出 15 个系数，所以回归在首批上的误差永远为零，哪怕它对其他组合的预测很差。能否再用少量试验判断该不该继续信任这份排名，仍有待研究。
+
+同一目标的模型反复使用同一个验证集，每个相机站只有 32 张验证图，选择可能受偶然误差影响。实验固定了视觉特征，端到端微调时的排序和训练成本仍需单独验证。
+
+\legendtext{写作说明}{OpenAI Codex 协助起草和编辑全文，并编写数值分析、图和表的生成脚本。}
+\begingroup
+\renewcommand{\refname}{参考文献}
+\ctexset{section={format={\headfont\fontsize{13.2}{17}\selectfont},beforeskip=7pt,afterskip=4pt}}
+\setlength{\parskip}{0pt}
+\fontsize{8.8}{10.4}\selectfont
+\makeatletter
+\let\oldbibliography\thebibliography
+\renewcommand{\thebibliography}[1]{\oldbibliography{#1}\raggedright\setlength{\itemsep}{1.4pt}\setlength{\parsep}{0pt}\setlength{\parskip}{0pt}}
+\makeatother
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\endgroup
+\end{document}

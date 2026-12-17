@@ -17,7 +17,7 @@ LOOKUP = np.full((15, 15, 15), -1, dtype=int)
 LOOKUP[tuple(TRIPLE.T)] = ID
 FB, SEQ, MC, MMD, FULL = 'batch25', 'sequential25', 'init_mmd25', 'mmd25', 'full455'
 D, GAP, START = 'd_recommend25', 'lingape_0.001_recommend25', 'initial15'
-EXPECTED = 'efb14291c0ee1d2cd355665021b9757c01fcf363d70a69528f8abc2f745a6aae'
+EXPECTED = '66ae7e4db504364dfdefcca8b69dc94127b4d25e5d777bd689417b20a1ef9dd5'
 
 
 def basis():
@@ -188,7 +188,113 @@ def ridge_summary(data):
         yield key, int(values(rows, FB, 'fits')[0]), hits, score
 
 
+def scores_for_batch(queried, losses, bonus=.001):
+    """Only observed results enter the estimated effects and selection score."""
+    rows = X[queried]
+    assert len(queried) == len(losses) and len(set(queried)) == len(queried)
+    coef = np.linalg.lstsq(rows, losses, rcond=None)[0]
+    h = np.linalg.norm(np.linalg.solve(np.linalg.cholesky(rows.T @ rows), X.T), axis=0)
+    prediction = X @ coef
+    score = np.round(prediction - bonus * h, 12)
+    score[queried] = np.inf
+    return coef, prediction, np.argsort(score, kind='stable')[:len(X)-len(queried)]
+
+
+def schedule(reveal, rounds, extra=10):
+    """After 15 predetermined queries, split the remaining slots into equal rounds."""
+    assert 0 < rounds <= extra <= len(U) and extra % rounds == 0
+    q = Q.tolist()
+    observed = list(reveal(q))
+    for _ in range(rounds):
+        order = scores_for_batch(q, observed)[2]
+        block = order[:extra//rounds].tolist()
+        observed.extend(reveal(block))
+        q.extend(block)
+    assert len(q) == len(set(q)) == len(observed) == len(Q) + extra
+    return q
+
+
+def budget_audit(units):
+    """Rankings for larger budgets. No use of held-out labels or test predictions."""
+    rows = []
+    for budget in (20, 25, 50, 100):
+        cases = []
+        extra = budget - len(Q)
+        for u in units:
+            y = np.array(u['validation'])
+            def reveal(idx):
+                return y[idx].tolist()
+            qa, qb = [schedule(reveal, n, extra) for n in (1, extra)]
+            wa, wb = (lookup_winner(y, q) for q in (qa, qb))
+            best = int(y.argmin())
+            cases.append([set(qa) != set(qb), wa == wb, wa == wb and wa not in Q,
+                          wa == best, wb == best, y[wa] < y[wb], y[wb] < y[wa]])
+        rows.append([budget, *np.sum(cases, axis=0).tolist()])
+    return rows
+
+
+def mixed_completion(observed, mmd, slots):
+    """One ranking, varying how many slots it controls. Fill by fixed MMD."""
+    assert len(observed) == 15 and 0 <= slots <= 10
+    prefix = Q.tolist() + rank(observed)[:slots].tolist()
+    rest = [j for j in mmd if j not in prefix][:10-slots]
+    q = prefix + rest
+    assert len(set(q)) == len(q) == 25
+    return q
+
+
+def replay_feedback(units):
+    """Retrospective comparisons use validation grids only. No new test scores."""
+    first, rounds, sets, paths = [], [], [], []
+    for u in units:
+        y = np.array(u['validation'])
+        def reveal(indices):
+            return y[indices].tolist()
+        m = u['methods']
+        q1, q10 = (m[k]['q'] for k in (FB, SEQ))
+        choices = [mixed_completion(y[Q], m[MMD]['q'], k) for k in range(11)]
+        assert choices[0] == m[MC]['q'] and choices[-1] == q1
+        scans = [schedule(reveal, r) for r in (1, 2, 5, 10)]
+        assert scans[0] == q1 and scans[-1] == q10
+        winner = int(y.argmin())
+        first.append([winner in q for q in choices])
+        rounds.append([winner in q for q in scans])
+        tails = [set(q[15:]) for q in (q1, q10)]
+        sets.append([len(tails[0] & tails[1]), lookup_winner(y, q1) == lookup_winner(y, q10)])
+        paths.append([lookup_winner(y, q) for q in scans])
+    return (np.array(first, int), np.array(rounds, int), np.array(sets, int),
+            np.array(paths, int))
+
+
+def source_code(j):
+    return ''.join(chr(ord('A') + i) for i in TRIPLE[j])
+
+
+def site_example(u):
+    """The first recommendation and the counterfactual next choice at site 171."""
+    assert u['target'] == '171'
+    y = np.array(u['validation'])
+    beta, pred, before = scores_for_batch(Q, y[Q])
+    first = int(before[0])
+    q = Q.tolist() + [first]
+    beta16, pred16, after = scores_for_batch(q, y[q])
+    assert list(before[:10]) == u['methods'][FB]['q'][15:]
+    assert [first, int(after[0])] == u['methods'][SEQ]['q'][15:17]
+    return beta, pred, before, beta16, pred16, after
+
+
 def report(cams, dn, od):
+    width, rounds, pairs, _ = replay_feedback(dn)
+    print('Validation replay. Hits by feedback slots 0-10:', width.sum(0).tolist())
+    print('Hits by feedback rounds 1,2,5,10:', rounds.sum(0).tolist())
+    print('Pairwise joint schedule hits:', rounds.T @ rounds)
+    print('Changed sets, same winners, mean overlap:', sum(pairs[:, 0] < 10),
+          sum(pairs[:, 1]), pairs[:, 0].mean())
+    b, p, r, b1, p1, r1 = site_example(cams[1])
+    print('Same-budget checks, DomainNet:',budget_audit(dn))
+    print('Same-budget checks, Optdigits PC1:',budget_audit(subset(od, 'pc1')))
+    print('Site 171, initial and revised top two:',
+          [source_code(j) for j in r[:2]], [source_code(j) for j in r1[:2]])
     for units in (cams[:3], cams[3:], dn, subset(dn, 'hash'), subset(dn, 'pc1'),
                   subset(od, 'hash'), subset(od, 'pc1')):
         print(units[0]['dataset'], len(units), units[0]['split'] if len(units) != 48 else 'all')
